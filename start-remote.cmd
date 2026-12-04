@@ -4,13 +4,38 @@ chcp 65001 >nul
 set "lan_only="
 set "no_pause="
 set "result=0"
+set "doctor="
+set "all_addresses="
+set "remote_peer="
+set "REMOTE_SCRIPT=%~f0"
 :args
-if "%~1"=="" goto run
+if "%~1"=="" goto dispatch
 if /i "%~1"=="--lan" (set "lan_only=1"& shift& goto args)
 if /i "%~1"=="--no-pause" (set "no_pause=1"& shift& goto args)
-echo 用法：start-remote.cmd [--lan] [--no-pause]
+if /i "%~1"=="--doctor" (set "doctor=1"& shift& goto args)
+if /i "%~1"=="--all-addresses" (set "all_addresses=1"& shift& goto args)
+if /i "%~1"=="--peer" goto read_peer
+:usage
+echo 用法：start-remote.cmd [--lan [--all-addresses]] [--doctor [--peer IPv4]] [--no-pause]
 if /i "%~1"=="--help" exit /b 0
 exit /b 2
+
+:read_peer
+shift
+if "%~1"=="" goto usage
+set "remote_peer=%~1"
+shift
+goto args
+
+:dispatch
+if defined all_addresses if not defined lan_only goto usage
+if defined remote_peer if not defined doctor goto usage
+if defined remote_peer if defined lan_only goto usage
+if not defined doctor goto run
+call :wait_host 0
+set "host_status=%errorlevel%"
+set "remote_mode=Doctor"
+goto inspect
 
 :run
 echo [Sunshine] 检查电脑端串流服务...
@@ -71,7 +96,10 @@ goto done
 
 :lan_address
 echo 在 Moonlight 点“＋”，填平板所在局域网对应的电脑 IPv4 地址：
-powershell.exe -NoProfile -Command "Get-NetIPConfiguration -All | Where-Object { $_.NetAdapter.Status -eq 'Up' -and $_.IPv4Address -and $_.InterfaceAlias -ne 'Tailscale' } | Select-Object InterfaceAlias,@{n='IPv4';e={$_.IPv4Address.IPAddress -join ', '}} | Format-Table -AutoSize"
+set "remote_mode=Lan"
+:inspect
+powershell.exe -NoProfile -Command "$s=[IO.File]::ReadAllText($env:REMOTE_SCRIPT); $m=[regex]::Match($s,'(?m)^::POWERSHELL\r?$'); & ([scriptblock]::Create($s.Substring($m.Index+$m.Length)))"
+set "result=%errorlevel%"
 goto done
 
 :host_failed
@@ -111,3 +139,120 @@ powershell.exe -NoProfile -Command ^
   "switch ($state) { 'Running' { exit 0 }; 'NeedsLogin' { exit 2 }; 'Stopped' { exit 2 }; 'NeedsMachineAuth' { Write-Host 'Tailscale: device approval required.'; exit 3 } };" ^
   "Start-Sleep -Milliseconds 500 } while ([DateTime]::UtcNow -lt $end); Write-Host ('Tailscale: '+$state); exit 3 } catch { Write-Host $_.Exception.Message; exit 3 }"
 exit /b %errorlevel%
+
+::POWERSHELL
+$ErrorActionPreference = 'Stop'
+
+function Show-LanAddresses {
+    $adapters = Get-NetAdapter -IncludeHidden
+    $routes = @(Get-NetRoute -AddressFamily IPv4 | Where-Object DestinationPrefix -eq '0.0.0.0/0')
+    $ips = Get-NetIPAddress -AddressFamily IPv4 | Where-Object AddressState -eq Preferred
+    $rows = @(foreach ($adapter in $adapters) {
+        if ($adapter.Status -ne 'Up') { continue }
+        $group = if ($adapter.InterfaceDescription -match 'Wi-Fi Direct|Wireless Hosted Network|无线.*承载网络') {
+            '热点候选'
+        } elseif ($adapter.HardwareInterface) { '有线 / Wi-Fi' } else { '其他接口' }
+        $route = $routes | Where-Object InterfaceIndex -eq $adapter.ifIndex |
+            Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+        $cost = if ($route) { [int]$route.RouteMetric + [int]$route.InterfaceMetric } else { [int]::MaxValue }
+        foreach ($ip in $ips) {
+            if ($ip.InterfaceIndex -ne $adapter.ifIndex -or $ip.IPAddress -match '^(127\.|169\.254\.|0\.)') { continue }
+            [pscustomobject]@{ Group=$group; Cost=$cost; Name=$adapter.Name; IP=$ip.IPAddress }
+        }
+    })
+    foreach ($group in '有线 / Wi-Fi','热点候选','其他接口') {
+        $items = @($rows | Where-Object Group -eq $group | Sort-Object Cost,Name,IP)
+        if (!$items.Count) { continue }
+        if ($group -eq '其他接口' -and !$env:all_addresses) {
+            Write-Host "另有 $($items.Count) 个虚拟或其他接口地址。需要时加 --all-addresses 查看。"
+            continue
+        }
+        Write-Host "[$group]"
+        foreach ($item in $items) { Write-Host "  $($item.Name)  $($item.IP)" }
+    }
+    if (!($rows | Where-Object Group -ne '其他接口')) {
+        Write-Host '未识别到可用的物理网卡或热点候选。检查 Wi-Fi、网线或移动热点；桥接和虚拟网卡用户可加 --all-addresses。'
+        if (!$env:all_addresses -or !$rows.Count) { return $false }
+    }
+    Write-Host '同路由器选电脑的有线或 Wi-Fi 地址。连 Windows 热点时，在安卓 Wi-Fi 详情里核对网关。'
+    return $true
+}
+
+function Test-TabletPath {
+    $cli = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+    if (!(Test-Path -LiteralPath $cli)) { $cli = (Get-Command tailscale.exe -ErrorAction SilentlyContinue).Source }
+    if (!$cli) { Write-Host '电脑未找到 Tailscale。跨网使用时先安装 Windows 客户端。'; return 1 }
+    $raw = & $cli status --json
+    if ($LASTEXITCODE -ne 0 -or !$raw) { Write-Host '电脑无法读取 Tailscale 状态。请打开 Windows 上的 Tailscale，检查服务。'; return 1 }
+    $state = $raw | Out-String | ConvertFrom-Json
+    Write-Host "[电脑 Tailscale] $($state.BackendState)"
+    if ($state.BackendState -ne 'Running') {
+        if ($state.BackendState -eq 'NeedsMachineAuth') { Write-Host '请在 Tailscale 管理页批准这台电脑。' }
+        else { Write-Host '在 Windows 打开 Tailscale，确认已登录并连接。' }
+        return 1
+    }
+    $hostIP = $state.Self.TailscaleIPs | Where-Object { $_ -notmatch ':' } | Select-Object -First 1
+    if (!$hostIP) { Write-Host '电脑尚无 Tailscale IPv4。请在 Windows 检查账号和连接状态。'; return 1 }
+    Write-Host "安卓 Moonlight 添加的电脑地址：$hostIP"
+    Write-Host "在安卓浏览器打开 http://${hostIP}:47989/serverinfo ，看到 XML 表示安卓能访问电脑的发现接口。"
+    $tablets = @($state.Peer.PSObject.Properties.Value | Where-Object { $_ -and $_.OS -eq 'android' })
+    if ($env:remote_peer) {
+        $tablets = @($tablets | Where-Object { $_.TailscaleIPs -contains $env:remote_peer })
+        if (!$tablets.Count) { Write-Host '给定地址未匹配列表中的安卓设备。请核对安卓 Tailscale 首页显示的 IPv4。'; return 1 }
+    }
+    if (!$tablets.Count) { Write-Host '列表中没有安卓设备。请在安卓端打开 Tailscale，连接同一网络并确认两端相互可见。'; return 1 }
+    if ($tablets.Count -gt 1) {
+        Write-Host '有多台安卓设备。请选本次使用的那台，运行 start-remote.cmd --doctor --peer 它的IPv4'
+        foreach ($tablet in $tablets) { Write-Host "  $($tablet.HostName)  $($tablet.TailscaleIPs -notmatch ':' -join ', ')  Online=$($tablet.Online)" }
+        return 1
+    }
+    $tablet = $tablets[0]
+    $ip = $tablet.TailscaleIPs | Where-Object { $_ -notmatch ':' } | Select-Object -First 1
+    if (!$ip) { Write-Host '所选设备没有 IPv4。请核对安卓 Tailscale 连接状态。'; return 1 }
+    Write-Host "[安卓] $($tablet.HostName)  $ip"
+    if (!$tablet.Online) { Write-Host 'Tailscale 当前报告安卓离线。请在安卓端打开 Tailscale 并连接，然后重试。'; return 1 }
+    $samples = @(& {
+        # Windows PowerShell 5.1 wraps native stderr as an ErrorRecord, even after an earlier pong.
+        $ErrorActionPreference = 'Continue'
+        & $cli ping --c 3 --until-direct=false --timeout=2s $ip 2>&1
+    })
+    $answers = 0
+    foreach ($sample in $samples) {
+        $line = [string]$sample
+        if ($line -notmatch '^pong from .+ via (.+) in (\S+)\s*$') { continue }
+        $via = $Matches[1]; $duration = $Matches[2]
+        $path = if ($via -match '^DERP\(') { "中继 $via" }
+            elseif ($via -match '^peer-relay|^relay') { '设备中继' }
+            elseif ($via -match '^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:%\.]+\]):\d+$') { '直连' }
+            else { '其他路径（可用 tailscale ping 查看原始路径）' }
+        $answers++
+        Write-Host "  $answers. $path  往返 $duration"
+    }
+    if (!$answers) { Write-Host '本轮没有可识别的往返回应。请保持安卓 Tailscale 在线，并用安卓浏览器测试上面的地址。'; return 1 }
+    Write-Host "收到 $answers/3 次回应。若仍提示防火墙，先从安卓打开上面的地址，再在 Moonlight 里试 Desktop。"
+    if ($answers -lt 3) { Write-Host '本轮探测不完整，切换 Wi-Fi 或热点后可重测。'; return 1 }
+    return 0
+}
+
+try {
+    if ($env:remote_mode -eq 'Lan') { if (Show-LanAddresses) { exit 0 }; exit 1 }
+    if ($env:remote_peer -and $env:remote_peer -notmatch '^(\d{1,3}\.){3}\d{1,3}$') { Write-Host '--peer 需要安卓设备的 IPv4 地址。'; exit 2 }
+    [ipaddress]$parsedPeer = $null
+    if ($env:remote_peer -and !([ipaddress]::TryParse($env:remote_peer, [ref]$parsedPeer))) { Write-Host '--peer 需要有效的 IPv4 地址。'; exit 2 }
+    Write-Host '连接诊断（只读）'
+    if ($env:host_status -eq '0') { Write-Host '[电脑 Sunshine] 本机发现接口已就绪。' }
+    else { Write-Host '[电脑 Sunshine] 本机发现接口无有效响应。请双击脚本启动 Sunshine，并核对默认端口 47989。' }
+    if ($env:lan_only) {
+        $ready = Show-LanAddresses
+        Write-Host '用安卓浏览器打开 http://电脑局域网地址:47989/serverinfo 核对发现接口，再试 Moonlight。'
+        if (!$ready) { exit 1 }
+    } else {
+        $status = Test-TabletPath
+        if ($status -ne 0) { exit $status }
+    }
+    if ($env:host_status -ne '0') { exit 1 }
+    exit 0
+} catch {
+    Write-Host "检查未完成：$($_.Exception.Message)"
+    exit 1
+}

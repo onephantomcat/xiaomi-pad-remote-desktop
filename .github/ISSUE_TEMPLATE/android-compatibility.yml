@@ -1,0 +1,48 @@
+name: 安卓设备兼容反馈
+description: 记录手机、平板和外接键鼠在 Moonlight 中的实际表现
+title: "[兼容反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: "请只填实际测试过的结果。公开提交前，请去掉账号、真实设备名、IP 地址、配对码和完整日志。"
+  - type: input
+    id: android
+    attributes:
+      label: 安卓设备型号和系统版本
+      placeholder: 例如 小米 Pad 7，HyperOS 版本 / Android 版本
+    validations:
+      required: true
+  - type: input
+    id: software
+    attributes:
+      label: Moonlight、Sunshine 和 Windows 版本
+      placeholder: 例如 Moonlight 12.2 / Sunshine 版本未知 / Windows 11 家庭版
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: 本次连接方式
+      options: [同路由器, Windows 移动热点, Tailscale 直连, Tailscale DERP 中继, Tailscale 设备中继, 跨网但路径未知, 尚未连上]
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: 外设与串流结果
+      description: 将“未测”改为“通过”或具体症状，可附键鼠类型、连接方式和输入法所在设备。
+      value: |
+        英文轻点 abc：未测
+        长按后松开：未测
+        中文输入和选词：未测
+        鼠标点击和拖动：未测
+        鼠标右键：未测
+        鼠标滚轮：未测
+        异地连接、画面与延迟：未测
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤或可用设置
+      description: 可填写分辨率、帧率、码率，以及问题发生在点电脑图标还是进入 Desktop 时。
