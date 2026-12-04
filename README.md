@@ -4,8 +4,6 @@
 
 **已经配过对？** 把启动脚本保存到电脑桌面，双击运行，等窗口显示电脑地址。在安卓端连上 Tailscale，打开 Moonlight，点已保存的电脑，再选 **Desktop** 或恢复已有会话。[下载一键启动 CMD](https://github.com/onephantomcat/xiaomi-pad-remote-desktop/releases/latest/download/start-remote.cmd)
 
-第一次使用可跟着[四步配对图解](docs/pairing.md)操作。其他设备的测试结果见[真机兼容表](docs/compatibility.md)。
-
 ## 在校园网里怎么连
 
 | 你在哪里 | 电脑上怎么启动 | 安卓端 Moonlight 里填什么 |
@@ -45,16 +43,16 @@ start-remote.cmd
 
 ### 3. 在安卓手机或平板上配对
 
-1. 跨网时先打开 Tailscale，确认电脑和安卓设备都在线。打开 Moonlight，点 **＋**（横屏时可能在左侧栏），填上表中适合当前网络的**电脑**地址。
+1. 跨网时先打开 Tailscale，确认电脑和安卓设备都在线。打开 Moonlight，点右上角 **＋**，填上表中适合当前网络的**电脑**地址。
 2. 点 Moonlight 中的电脑图标，安卓端会显示四位配对码。让 Moonlight 停留在这个页面。
-3. 在电脑浏览器打开 [Sunshine 的 PIN 页面](https://localhost:47990/pin)，若有设备下拉框，先选刚才发起配对的设备，再输入四位码和自选的设备名，点 **Send**。
+3. 在电脑浏览器打开 [Sunshine 的 PIN 页面](https://localhost:47990/pin)，输入四位码和自选的设备名，点 **Send**。
 4. 回到 Moonlight，选择 **Desktop**。如果接了实体键盘和鼠标，打开 Windows 记事本，分别轻点 `a`、`b`、`c`，再试右键和滚轮。正常情况下会看到 `abc`。
 
 两端的网络可随后切换。外出前要在电脑上完成首次配对，保持电脑开机、唤醒并联网。
 
 ### 只在同一路由器或电脑热点下使用
 
-电脑和安卓设备在同一局域网时，可在 CMD 中运行 `start-remote.cmd --lan`。它会启动 Sunshine，先列出已连接的物理网卡，同组内有默认路由的地址靠前，再单列热点候选。WSL、Hyper-V、Tailscale 等虚拟接口默认收起，加 `--all-addresses` 可展开。手机或平板连路由器 Wi-Fi 时填电脑有线或无线网卡的地址；连电脑的移动热点时填热点网卡地址。多块网卡中要选安卓设备能访问的那一块。部分校园网或访客 Wi-Fi 会隔离设备。
+电脑和安卓设备在同一局域网时，可在 CMD 中运行 `start-remote.cmd --lan`。它会启动 Sunshine 并列出本机网卡地址。手机或平板连路由器 Wi-Fi 时填电脑有线或无线网卡的地址；连电脑的移动热点时填热点网卡地址。多块网卡中要选安卓设备能访问的那一块。部分校园网或访客 Wi-Fi 会隔离设备。
 
 ## 安卓端画质和鼠标设置
 
@@ -69,31 +67,21 @@ start-remote.cmd
 
 在小米 Pad 7 外接键盘控制 Windows 11 的实测中，Moonlight 会话里的 A、B、C 各收到一次按下和松开，各写入一个字母。同一次异地测试中，把客户端码率从 12 调到 6 Mbps 后，使用者反馈画面清楚、滚动平稳。Tailscale 当时仍经中继，连续 12 次网络往返约 86–94 毫秒，鼠标点击的反馈仍有延迟。这个结果对应当时的网络。
 
-| 看到的现象 | 先做一项调整 | 怎样判断 |
-| --- | --- | --- |
-| 窗口停住后，小字仍然模糊 | 看性能信息里的实际串流分辨率；先只提高一档分辨率，复核码率后重连 | 看同一行静止的小字。若只有滚动时发糊，再单独测试提高码率 |
-| 小字清楚，滚动或拖窗时画面停顿 | 开启“启用性能信息”，保持 1080p、30 fps，把 12 Mbps 降到 6 Mbps 后重连 | 滚动同一页，比较网络丢帧和停顿；若网络丢帧很少而解码耗时持续偏高，再单独试低一档分辨率 |
-| 画面平稳，指针或点击总慢半拍 | 在电脑运行 `start-remote.cmd --doctor`，看最后几次走直连还是中继以及往返时间 | 接实体键鼠时按 `Ctrl+Alt+Shift+C` 切换本地光标，再点开菜单。若光标跟手而菜单仍慢，可换热点或同一路由器对照 |
-
-这三个测试每次只改一项；Moonlight 切换分辨率时可能重设码率，重连前再核对一次。[Moonlight 安卓版快捷键与版本说明](https://github.com/moonlight-stream/moonlight-android/releases)
+- **小字模糊**：先看 Moonlight 的“视频分辨率”。电脑桌面分辨率与实际传到安卓设备的分辨率可能不同。局域网稳定后，可逐档提高分辨率和码率。
+- **画面会停顿**：在 Moonlight 打开“启用性能信息”，滚动网页时观察网络丢帧和解码耗时。保持分辨率，先降码率作对照。
+- **指针慢半拍**：接了实体键盘和鼠标时，在串流画面按 `Ctrl+Alt+Shift+C` 切换本地光标，再按一次可还原。它能改变指针的显示方式，远程点击结果仍要经网络返回。[Moonlight 快捷键](https://github.com/moonlight-stream/moonlight-android/releases)
 
 ## 连不上时
 
-在 Windows 的 CMD 打开脚本所在目录，先运行下面的只读诊断。它检查本机 Sunshine、Tailscale 登录状态、安卓设备是否在线，再对选定的安卓设备探测三次。每次分别显示路径和往返耗时，便于发现从中继切到直连的情况。若账号里有多台安卓设备，按提示用 `--peer` 指定平板的 Tailscale IPv4。
+**Moonlight 找不到电脑。** 跨网时在 Moonlight 手动添加电脑的 Tailscale IPv4。在电脑的 CMD 里运行下面三行，按提示输入**安卓设备**的 Tailscale 地址。
 
 ```bat
-start-remote.cmd --doctor
+tailscale status
+set /p "ANDROID_IP=安卓设备的 Tailscale IPv4 地址："
+tailscale ping "%ANDROID_IP%"
 ```
 
-| 卡在哪一步 | 接下来做什么 |
-| --- | --- |
-| 电脑端提示 Sunshine 未就绪 | 双击脚本启动主机，确认本机管理页能打开，再运行诊断 |
-| Tailscale 要求登录、审批或显示安卓离线 | 先在对应设备打开 Tailscale。两端进入同一 tailnet 并保持在线后重测 |
-| 安卓点电脑图标就提示“防火墙” | 在**安卓浏览器**打开诊断输出的 `http://电脑地址:47989/serverinfo`。看到 XML 后，在 Moonlight 用同一个地址重新添加电脑。若打不开，查地址、两端网络、Tailscale 访问权限和电脑入站规则 |
-| 安卓能看到 XML、配对也成功，点 Desktop 才超时 | XML 只验证发现接口。看 Sunshine 日志是否收到会话，再按下面的端口清单检查串流流量与 Windows 对 Sunshine 的放行范围 |
-| 能 ping 通但操作慢 | 看三次结果各自的路径与耗时；若都经 DERP，用同路由器直连做对照。即使显示直连，无线拥塞也可能带来高延迟 |
-
-只用局域网时运行 `start-remote.cmd --doctor --lan`，在安卓浏览器把“电脑局域网地址”替换成输出的对应 IPv4。怀疑是热点接口时，核对安卓 Wi-Fi 详情中的网关。[Tailscale 连接方式](https://tailscale.com/docs/reference/connection-types)
+输出出现 `via DERP(...)` 表示经中继；出现对端网络地址表示点对点直连。能 ping 通说明两端 Tailscale 互通。如果 Moonlight 仍超时，再检查 Sunshine 是否就绪、Windows 防火墙规则和 tailnet 访问规则。[Tailscale 连接方式](https://tailscale.com/docs/reference/connection-types)
 
 **便携版能打开管理页，安卓端却连不进来。** 确认入站规则允许 Sunshine 可执行文件。按地址手动添加时，串流所用的端口包括 TCP `47984、47989、48010` 和 UDP `47998–48000、48002、48010`。可在 Windows 防火墙高级设置中将规则限定到安卓设备的 Tailscale 地址；通过热点连接时要用安卓设备在热点下的地址。管理端口 `47990` 留给本机浏览器。使用 Tailscale 时，无需在路由器上向公网转发这些端口。[Moonlight 官方连接指南](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide)
 
@@ -107,18 +95,10 @@ start-remote.cmd --doctor
 | --- | --- |
 | `start-remote.cmd` | 启动 Sunshine、检查或连接 Tailscale，显示电脑地址，保留窗口便于阅读 |
 | `start-remote.cmd --lan` | 启动 Sunshine，列出局域网地址 |
-| `start-remote.cmd --doctor` | 只读诊断 Sunshine 和跨网链路，单台安卓设备会自动选中 |
-| `start-remote.cmd --doctor --peer 安卓IPv4` | 在有多台安卓设备时选择一台 |
-| `start-remote.cmd --doctor --lan` | 只读检查本机发现接口和局域网地址 |
-| `start-remote.cmd --lan --all-addresses` | 展开虚拟和其他接口，可与 `--doctor` 一起用 |
 | `start-remote.cmd --no-pause` | 相同流程，运行后直接退出，适合在已有终端调用 |
 
-返回 `0` 表示所选模式的检查已通过，`1` 表示检查失败、不完整或需要指定设备，`2` 表示参数错误。跨网诊断通过后，请在安卓进入 Desktop 验证画面和输入。关掉脚本窗口后，串流服务继续运行。这个项目只发布启动脚本与教程；Sunshine、Moonlight 和 Tailscale 均从各自的官方渠道安装。
-
-## 其他设备实测
-
-欢迎[提交其他安卓设备与键鼠的实测结果](https://github.com/onephantomcat/xiaomi-pad-remote-desktop/issues/new?template=android-compatibility.yml)。
+脚本返回 `0` 表示所选模式就绪，`1` 表示组件未就绪，`2` 表示参数错误。关掉脚本窗口后，串流服务继续运行。这个项目只发布启动脚本与教程；Sunshine、Moonlight 和 Tailscale 均从各自的官方渠道安装。
 
 ## 许可
 
-本项目的脚本和教程文字使用 [MIT 许可](LICENSE)。上游软件按各自条款分发。
+本项目的脚本和教程使用 [MIT 许可](LICENSE)。上游软件按各自条款分发。
