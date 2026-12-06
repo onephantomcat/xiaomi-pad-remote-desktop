@@ -240,6 +240,18 @@ try {
     [ipaddress]$parsedPeer = $null
     if ($env:remote_peer -and !([ipaddress]::TryParse($env:remote_peer, [ref]$parsedPeer))) { Write-Host '--peer 需要有效的 IPv4 地址。'; exit 2 }
     Write-Host '连接诊断（只读）'
+    try {
+        $service = Get-CimInstance Win32_Service -Filter "Name='SunshineService'"
+        if (!$service -or $service.State -ne 'Running') {
+            Write-Host '[Windows 锁屏] Sunshine 服务未运行。若锁屏后画面停住，请查看 v1.1.1 服务迁移说明。'
+        } elseif ($env:host_status -eq '0') {
+            $listeners = Get-NetTCPConnection -LocalPort 47989 -State Listen
+            $hosts = Get-CimInstance Win32_Process -Filter "Name='sunshine.exe'"
+            $managed = $hosts | Where-Object { $_.ParentProcessId -eq $service.ProcessId -and $_.ProcessId -in $listeners.OwningProcess }
+            if ($managed) { Write-Host '[Windows 锁屏] Sunshine 服务正在托管串流主机。' }
+            else { Write-Host '[Windows 锁屏] 服务已运行，但无法确认当前串流主机由它启动。请检查是否同时运行了便携版。' }
+        } else { Write-Host '[Windows 锁屏] Sunshine 服务已运行，正在等待主机接口就绪。' }
+    } catch { Write-Host '[Windows 锁屏] 无法读取服务或进程信息，可在 services.msc 查看 SunshineService。' }
     if ($env:host_status -eq '0') { Write-Host '[电脑 Sunshine] 本机发现接口已就绪。' }
     else { Write-Host '[电脑 Sunshine] 本机发现接口无有效响应。请双击脚本启动 Sunshine，并核对默认端口 47989。' }
     if ($env:lan_only) {
