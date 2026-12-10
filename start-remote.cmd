@@ -83,6 +83,7 @@ if not exist "%TSCLI%" goto network_failed
 call :tail_state
 if not errorlevel 1 goto address
 if errorlevel 3 goto network_failed
+if not errorlevel 2 goto network_failed
 echo 正在连接 Tailscale。如提示登录，请在电脑浏览器打开程序给出的网址。
 "%TSCLI%" up --timeout=90s
 if errorlevel 1 goto network_failed
@@ -98,7 +99,7 @@ goto done
 echo 在 Moonlight 点“＋”，填平板所在局域网对应的电脑 IPv4 地址：
 set "remote_mode=Lan"
 :inspect
-powershell.exe -NoProfile -Command "$s=[IO.File]::ReadAllText($env:REMOTE_SCRIPT); $m=[regex]::Match($s,'(?m)^::POWERSHELL\r?$'); & ([scriptblock]::Create($s.Substring($m.Index+$m.Length)))"
+call :embedded
 set "result=%errorlevel%"
 goto done
 
@@ -107,7 +108,7 @@ echo Sunshine 未就绪。请检查是否已安装、是否使用默认端口 47
 set "result=1"
 goto done
 :network_failed
-echo Sunshine 已就绪，Tailscale 尚未就绪。请检查安装、登录状态或设备审批，然后重试。
+echo Sunshine 已就绪，Tailscale 跨网连接尚未就绪。可运行 tailscale status 查看当前状态。
 set "result=1"
 :done
 if not defined no_pause pause
@@ -134,14 +135,43 @@ powershell.exe -NoProfile -Command ^
 exit /b %errorlevel%
 
 :tail_state
-powershell.exe -NoProfile -Command ^
-  "try { $end=[DateTime]::UtcNow.AddSeconds(10); do { $state=(& $env:TSCLI status --json | Out-String | ConvertFrom-Json).BackendState;" ^
-  "switch ($state) { 'Running' { exit 0 }; 'NeedsLogin' { exit 2 }; 'Stopped' { exit 2 }; 'NeedsMachineAuth' { Write-Host 'Tailscale: device approval required.'; exit 3 } };" ^
-  "Start-Sleep -Milliseconds 500 } while ([DateTime]::UtcNow -lt $end); Write-Host ('Tailscale: '+$state); exit 3 } catch { Write-Host $_.Exception.Message; exit 3 }"
+set "remote_mode=TailStartup"
+:embedded
+powershell.exe -NoProfile -Command "$s=[IO.File]::ReadAllText($env:REMOTE_SCRIPT); $m=[regex]::Match($s,'(?m)^::POWERSHELL\r?$'); & ([scriptblock]::Create($s.Substring($m.Index+$m.Length)))"
 exit /b %errorlevel%
 
 ::POWERSHELL
 $ErrorActionPreference = 'Stop'
+
+function Wait-TailscaleStartup {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $previous = ''
+    do {
+        $json = & $env:TSCLI status --json
+        if (!$json) { Write-Host '未能读取 Tailscale 服务状态。请打开 Windows 上的 Tailscale 查看提示。'; return 3 }
+        $status = $json | Out-String | ConvertFrom-Json
+        $state = $status.BackendState
+        switch ($state) {
+            'Running'          { return 0 }
+            'Stopped'          { return 2 }
+            'NeedsLogin'       { return 2 }
+            'NeedsMachineAuth' { Write-Host 'Tailscale 需要设备审批。请在管理页批准这台电脑。'; return 3 }
+        }
+        if ($state -notin 'NoState','Starting') {
+            Write-Host "Tailscale 返回状态 [$state]，请查看 Windows 客户端。"
+            return 3
+        }
+        if ($state -ne $previous) {
+            Write-Host "Tailscale 状态为 $state，正在等待电脑端就绪（最多 60 秒）..."
+            $previous = $state
+        }
+        if ($timer.Elapsed.TotalSeconds -ge 60) { break }
+        Start-Sleep -Seconds 1
+    } while ($true)
+    Write-Host "等待 60 秒后 Tailscale 仍为 $state。请检查电脑是否已通过校园网认证，并查看 Tailscale 客户端的连接提示。"
+    foreach ($message in $status.Health) { Write-Host "Tailscale: $message" }
+    return 3
+}
 
 function Show-LanAddresses {
     $adapters = Get-NetAdapter -IncludeHidden
@@ -188,6 +218,10 @@ function Test-TabletPath {
     Write-Host "[电脑 Tailscale] $($state.BackendState)"
     if ($state.BackendState -ne 'Running') {
         if ($state.BackendState -eq 'NeedsMachineAuth') { Write-Host '请在 Tailscale 管理页批准这台电脑。' }
+        elseif ($state.BackendState -in 'NoState','Starting') {
+            Write-Host '电脑端尚在初始化。启动脚本会等待就绪；持续停在此处时，请检查校园网认证和 Tailscale 客户端提示。'
+            foreach ($message in $state.Health) { Write-Host "Tailscale: $message" }
+        }
         else { Write-Host '在 Windows 打开 Tailscale，确认已登录并连接。' }
         return 1
     }
@@ -235,6 +269,7 @@ function Test-TabletPath {
 }
 
 try {
+    if ($env:remote_mode -eq 'TailStartup') { exit (Wait-TailscaleStartup) }
     if ($env:remote_mode -eq 'Lan') { if (Show-LanAddresses) { exit 0 }; exit 1 }
     if ($env:remote_peer -and $env:remote_peer -notmatch '^(\d{1,3}\.){3}\d{1,3}$') { Write-Host '--peer 需要安卓设备的 IPv4 地址。'; exit 2 }
     [ipaddress]$parsedPeer = $null
